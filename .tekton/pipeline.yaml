@@ -1,12 +1,16 @@
----
 #
 # Continuous Deployment pipeline for the promotions service.
 #
 #   clone ─┬─ lint ──┬─ build ── deploy ── behave
 #          └─ tests ─┘
 #
-# git-clone and buildah come from the openshift-pipelines namespace (cluster
-# resolver). The other tasks are defined in tasks.yaml.
+# Every step currently uses the "placeholder" Task from tasks.yaml. Each step's
+# story replaces its taskRef/params with the real implementation:
+#
+#   clone  -> #52    lint   -> #53    tests  -> #54
+#   build  -> #55    deploy -> #56    behave -> #57
+#
+# All steps share the pipeline-workspace (PVC defined in workspace.yaml).
 #
 apiVersion: tekton.dev/v1
 kind: Pipeline
@@ -27,111 +31,87 @@ spec:
       description: Branch, tag or SHA to build
       type: string
       default: "master"
-    - name: APP_NAME
-      description: Name of the Deployment to roll out
-      type: string
-      default: "promotions"
-    - name: IMAGE_NAME
-      description: Image to build and deploy (internal OpenShift registry)
-      type: string
-      default: "image-registry.openshift-image-registry.svc:5000/$(context.pipelineRun.namespace)/promotions:latest"
-    - name: BASE_URL
-      description: URL behave tests run against (in-cluster Service by default)
-      type: string
-      default: "http://promotions"
 
   tasks:
-    # 1. Clone the repository into the shared workspace
+    # 1. Clone the repository into the shared workspace (#52)
     - name: clone
       taskRef:
-        resolver: cluster
-        params:
-          - name: kind
-            value: task
-          - name: name
-            value: git-clone
-          - name: namespace
-            value: openshift-pipelines
+        kind: Task
+        name: placeholder
       params:
-        - name: URL
-          value: $(params.GIT_REPO)
-        - name: REVISION
-          value: $(params.GIT_REF)
-        - name: DELETE_EXISTING
-          value: "true"
+        - name: step
+          value: clone
       workspaces:
-        - name: output
+        - name: source
           workspace: pipeline-workspace
 
-    # 2. Lint (runs in parallel with tests)
+    # 2. Lint, runs in parallel with tests (#53)
     - name: lint
       runAfter:
         - clone
       taskRef:
         kind: Task
-        name: flake8
+        name: placeholder
+      params:
+        - name: step
+          value: lint
       workspaces:
         - name: source
           workspace: pipeline-workspace
 
-    # 3. Unit tests (runs in parallel with lint)
+    # 3. Unit tests, runs in parallel with lint (#54)
     - name: tests
       runAfter:
         - clone
       taskRef:
         kind: Task
-        name: pytest-env
+        name: placeholder
+      params:
+        - name: step
+          value: tests
       workspaces:
         - name: source
           workspace: pipeline-workspace
 
-    # 4. Build the image and push it to the internal registry
+    # 4. Build the image and push it to the registry (#55)
     - name: build
       runAfter:
         - lint
         - tests
       taskRef:
-        resolver: cluster
-        params:
-          - name: kind
-            value: task
-          - name: name
-            value: buildah
-          - name: namespace
-            value: openshift-pipelines
+        kind: Task
+        name: placeholder
       params:
-        - name: IMAGE
-          value: $(params.IMAGE_NAME)
+        - name: step
+          value: build
       workspaces:
         - name: source
           workspace: pipeline-workspace
 
-    # 5. Deploy the new image to OpenShift
+    # 5. Deploy the new image to OpenShift (#56)
     - name: deploy
       runAfter:
         - build
       taskRef:
         kind: Task
-        name: deploy-image
+        name: placeholder
       params:
-        - name: image_name
-          value: $(params.IMAGE_NAME)
-        - name: deployment_name
-          value: $(params.APP_NAME)
+        - name: step
+          value: deploy
       workspaces:
         - name: source
           workspace: pipeline-workspace
 
-    # 6. BDD tests against the running service
+    # 6. BDD tests against the running service (#57)
     - name: behave
       runAfter:
         - deploy
       taskRef:
         kind: Task
-        name: behave
+        name: placeholder
       params:
-        - name: base_url
-          value: $(params.BASE_URL)
+        - name: step
+          value: behave
       workspaces:
         - name: source
           workspace: pipeline-workspace
