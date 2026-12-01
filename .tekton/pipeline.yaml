@@ -4,8 +4,8 @@
 #   clone ─┬─ lint ──┬─ build ── deploy ── behave
 #          └─ tests ─┘
 #
-# Every step currently uses the "placeholder" Task from tasks.yaml. Each step's
-# story replaces its taskRef/params with the real implementation:
+# Unimplemented steps use the "placeholder" Task from tasks.yaml.
+# Each step's story replaces its taskRef/params with the real implementation:
 #
 #   clone  -> #52    lint   -> #53    tests  -> #54
 #   build  -> #55    deploy -> #56    behave -> #57
@@ -45,16 +45,13 @@ spec:
         - name: source
           workspace: pipeline-workspace
 
-    # 2. Lint, runs in parallel with tests (#53)
+    # 2. Lint with the Task implemented in #53, in parallel with tests
     - name: lint
       runAfter:
         - clone
       taskRef:
         kind: Task
-        name: placeholder
-      params:
-        - name: step
-          value: lint
+        name: lint
       workspaces:
         - name: source
           workspace: pipeline-workspace
