@@ -36,13 +36,23 @@ spec:
     # 1. Clone the repository into the shared workspace (#52)
     - name: clone
       taskRef:
-        kind: Task
-        name: placeholder
+        resolver: cluster
+        params:
+          - name: kind
+            value: task
+          - name: name
+            value: git-clone
+          - name: namespace
+            value: openshift-pipelines
       params:
-        - name: step
-          value: clone
+        - name: URL
+          value: $(params.GIT_REPO)
+        - name: REVISION
+          value: $(params.GIT_REF)
+        - name: DELETE_EXISTING
+          value: "true"
       workspaces:
-        - name: source
+        - name: output
           workspace: pipeline-workspace
 
     # 2. Lint with the Task implemented in #53, in parallel with tests
