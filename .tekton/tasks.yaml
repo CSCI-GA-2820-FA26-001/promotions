@@ -1,10 +1,9 @@
 #
 # Custom Tekton Tasks for the promotions CD pipeline.
 #
-# This file starts with a single placeholder Task so the pipeline skeleton
-# can be applied and run end-to-end. Each pipeline step is implemented in its
-# own story, which adds its Task here (or references a cluster Task) and
-# updates the matching entry in pipeline.yaml:
+# The lint Task is implemented in #53. The remaining pipeline steps still use
+# the placeholder Task; their stories add the corresponding Task here (or
+# reference a cluster Task) and update pipeline.yaml:
 #
 #   clone  -> #52    lint   -> #53    tests  -> #54
 #   build  -> #55    deploy -> #56    behave -> #57
@@ -32,3 +31,49 @@ spec:
         #!/bin/sh
         echo "Step '$(params.step)' is not implemented yet."
         echo "Shared workspace mounted at $(workspaces.source.path)"
+---
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: lint
+  labels:
+    app: promotions
+spec:
+  description: Run Flake8 and Pylint on the Promotions service and tests.
+  workspaces:
+    - name: source
+  steps:
+    - name: lint
+      image: python:3.12-slim
+      workingDir: $(workspaces.source.path)
+      script: |
+        #!/bin/sh
+        set -eu
+
+        TEMP_DIR=/tmp/promotions-lint
+        mkdir -p \
+          "${TEMP_DIR}/home" \
+          "${TEMP_DIR}/pip-cache" \
+          "${TEMP_DIR}/virtualenvs" \
+          "${TEMP_DIR}/cache"
+        export HOME="${TEMP_DIR}/home"
+        export PIP_CACHE_DIR="${TEMP_DIR}/pip-cache"
+        export PIPENV_PIPFILE="$(workspaces.source.path)/Pipfile"
+        export WORKON_HOME="${TEMP_DIR}/virtualenvs"
+        export PIPENV_CACHE_DIR="${TEMP_DIR}/cache"
+
+        python -m venv "${TEMP_DIR}/bootstrap"
+        "${TEMP_DIR}/bootstrap/bin/python" -m pip install \
+          --disable-pip-version-check \
+          --upgrade pip pipenv
+        export PATH="${TEMP_DIR}/bootstrap/bin:${PATH}"
+
+        pipenv sync --dev
+
+        pipenv run flake8 service tests \
+          --count --select=E9,F63,F7,F82 \
+          --show-source --statistics
+        pipenv run flake8 service tests \
+          --count --max-complexity=10 \
+          --max-line-length=127 --statistics
+        pipenv run pylint service tests --max-line-length=127
