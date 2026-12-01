@@ -4,8 +4,8 @@
 #   clone ─┬─ lint ──┬─ build ── deploy ── behave
 #          └─ tests ─┘
 #
-# Every step currently uses the "placeholder" Task from tasks.yaml. Each step's
-# story replaces its taskRef/params with the real implementation:
+# Unimplemented steps use the "placeholder" Task from tasks.yaml.
+# Each step's story replaces its taskRef/params with the real implementation:
 #
 #   clone  -> #52    lint   -> #53    tests  -> #54
 #   build  -> #55    deploy -> #56    behave -> #57
@@ -36,13 +36,23 @@ spec:
     # 1. Clone the repository into the shared workspace (#52)
     - name: clone
       taskRef:
-        kind: Task
-        name: placeholder
+        resolver: cluster
+        params:
+          - name: kind
+            value: task
+          - name: name
+            value: git-clone
+          - name: namespace
+            value: openshift-pipelines
       params:
-        - name: step
-          value: clone
+        - name: URL
+          value: $(params.GIT_REPO)
+        - name: REVISION
+          value: $(params.GIT_REF)
+        - name: DELETE_EXISTING
+          value: "true"
       workspaces:
-        - name: source
+        - name: output
           workspace: pipeline-workspace
 
     # 2. Lint, runs in parallel with tests (#53)
