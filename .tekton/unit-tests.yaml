@@ -1,0 +1,137 @@
+#
+# Tekton Task for running the Promotions unit test suite.
+#
+---
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: unit-tests
+  labels:
+    app: promotions
+spec:
+  description: Run the Promotions unit tests against PostgreSQL and publish their results.
+  workspaces:
+    - name: source
+  results:
+    - name: test-outcome
+      description: Whether the unit test suite passed or failed.
+    - name: test-summary
+      description: Counts for tests, passes, failures, errors, and skipped tests.
+    - name: junit-report
+      description: Workspace path to the pytest JUnit XML report.
+  sidecars:
+    - name: postgres
+      image: postgres:16-alpine
+      env:
+        - name: POSTGRES_PASSWORD
+          value: postgres
+        - name: POSTGRES_DB
+          value: postgres
+      readinessProbe:
+        exec:
+          command:
+            - pg_isready
+            - -U
+            - postgres
+            - -d
+            - postgres
+        initialDelaySeconds: 1
+        periodSeconds: 2
+        timeoutSeconds: 1
+        failureThreshold: 30
+  steps:
+    - name: run-unit-tests
+      image: python:3.12-slim
+      workingDir: $(workspaces.source.path)
+      env:
+        - name: DATABASE_URI
+          value: postgresql+psycopg://postgres:postgres@localhost:5432/postgres
+        - name: PIPENV_PIPFILE
+          value: $(workspaces.source.path)/Pipfile
+        - name: UNIT_TEST_JUNIT_REPORT
+          value: $(workspaces.source.path)/tests/test-results/unit-tests.xml
+        - name: TEKTON_TEST_OUTCOME_PATH
+          value: $(results.test-outcome.path)
+        - name: TEKTON_TEST_SUMMARY_PATH
+          value: $(results.test-summary.path)
+        - name: TEKTON_JUNIT_REPORT_PATH
+          value: $(results.junit-report.path)
+      script: |
+        #!/bin/sh
+        set -eu
+
+        TEMP_DIR=/tmp/promotions-unit-tests
+        mkdir -p \
+          "${TEMP_DIR}/home" \
+          "${TEMP_DIR}/pip-cache" \
+          "${TEMP_DIR}/virtualenvs" \
+          "${TEMP_DIR}/cache"
+        export HOME="${TEMP_DIR}/home"
+        export PIP_CACHE_DIR="${TEMP_DIR}/pip-cache"
+        export WORKON_HOME="${TEMP_DIR}/virtualenvs"
+        export PIPENV_CACHE_DIR="${TEMP_DIR}/cache"
+
+        python -m venv "${TEMP_DIR}/bootstrap"
+        "${TEMP_DIR}/bootstrap/bin/python" -m pip install \
+          --disable-pip-version-check \
+          --upgrade pip pipenv
+        export PATH="${TEMP_DIR}/bootstrap/bin:${PATH}"
+
+        pipenv sync --dev
+
+        python - <<'PY'
+        import os
+        import subprocess
+        import sys
+        import xml.etree.ElementTree as ET
+        from pathlib import Path
+
+        report_path = Path(os.environ["UNIT_TEST_JUNIT_REPORT"])
+        report_path.parent.mkdir(parents=True, exist_ok=True)
+
+        test_run = subprocess.run(
+            [
+                "pipenv",
+                "run",
+                "pytest",
+                "--pspec",
+                "--cov=service",
+                "--cov-fail-under=95",
+                "--cov-report=xml",
+                f"--junitxml={report_path}",
+                "--disable-warnings",
+            ],
+            check=False,
+        )
+
+        summary = f"pytest exited with code {test_run.returncode}; JUnit report unavailable"
+        if report_path.exists():
+            try:
+                root = ET.parse(report_path).getroot()
+                suites = [root] if root.tag == "testsuite" else root.findall(".//testsuite")
+                counts = {
+                    key: sum(int(suite.get(key, "0")) for suite in suites)
+                    for key in ("tests", "failures", "errors", "skipped")
+                }
+                counts["passed"] = (
+                    counts["tests"]
+                    - counts["failures"]
+                    - counts["errors"]
+                    - counts["skipped"]
+                )
+                summary = ", ".join(f"{key}={value}" for key, value in counts.items())
+                summary += f", exit_code={test_run.returncode}"
+            except (ET.ParseError, OSError, ValueError):
+                pass
+
+        outcome = "passed" if test_run.returncode == 0 else "failed"
+        Path(os.environ["TEKTON_TEST_OUTCOME_PATH"]).write_text(outcome, encoding="utf-8")
+        Path(os.environ["TEKTON_TEST_SUMMARY_PATH"]).write_text(summary, encoding="utf-8")
+        Path(os.environ["TEKTON_JUNIT_REPORT_PATH"]).write_text(
+            str(report_path), encoding="utf-8"
+        )
+
+        print(f"Unit test outcome: {outcome}")
+        print(f"Unit test summary: {summary}")
+        print(f"JUnit report: {report_path}")
+        sys.exit(test_run.returncode)

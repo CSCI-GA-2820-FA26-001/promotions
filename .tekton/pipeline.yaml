@@ -65,10 +65,7 @@ spec:
         - clone
       taskRef:
         kind: Task
-        name: placeholder
-      params:
-        - name: step
-          value: tests
+        name: unit-tests
       workspaces:
         - name: source
           workspace: pipeline-workspace
