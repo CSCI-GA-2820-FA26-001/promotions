@@ -31,6 +31,9 @@ spec:
       description: Branch, tag or SHA to build
       type: string
       default: "master"
+    - name: IMAGE_NAME
+      description: Fully qualified container image name
+      type: string
 
   tasks:
     # 1. Clone the repository into the shared workspace (#52)
@@ -83,11 +86,25 @@ spec:
         - lint
         - tests
       taskRef:
-        kind: Task
-        name: placeholder
+        resolver: cluster
+        params:
+          - name: kind
+            value: task
+          - name: name
+            value: buildah
+          - name: namespace
+            value: openshift-pipelines
       params:
-        - name: step
-          value: build
+        - name: IMAGE
+          value: $(params.IMAGE_NAME)
+        - name: DOCKERFILE
+          value: ./Dockerfile
+        - name: CONTEXT
+          value: .
+        - name: SKIP_PUSH
+          value: "false"
+        - name: TLS_VERIFY
+          value: "true"
       workspaces:
         - name: source
           workspace: pipeline-workspace
