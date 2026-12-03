@@ -1,0 +1,118 @@
+#
+# Tekton Task that deploys a newly built image of the Promotions service
+# to the OpenShift project the pipeline runs in (#56).
+#
+# Cluster access: the step runs as the PipelineRun's service account
+# ("pipeline" by default on OpenShift Pipelines), which is bound to the
+# "edit" role in its project. That is enough to apply the Deployment and
+# Service and to watch the rollout; no kubeconfig or token secret is needed.
+#
+# The PostgreSQL database, the "promotions-postgres" Secret and the Route are
+# provisioned separately (#58) and must exist for the rollout to succeed.
+#
+---
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: deploy-image
+  labels:
+    app: promotions
+spec:
+  description: Apply the Promotions manifests with the new image and wait for the rollout.
+  workspaces:
+    - name: source
+  params:
+    - name: IMAGE
+      description: Fully qualified image name (registry/namespace/name:tag) to deploy
+      type: string
+    - name: IMAGE_DIGEST
+      description: Digest of IMAGE (sha256:...). When set, the image is pinned by digest.
+      type: string
+      default: ""
+    - name: MANIFEST_DIR
+      description: Directory in the source workspace holding the Kubernetes manifests
+      type: string
+      default: k8s
+    - name: DEPLOYMENT
+      description: Name of the Deployment to roll out
+      type: string
+      default: promotions
+    - name: CONTAINER
+      description: Name of the container in the Deployment that runs the image
+      type: string
+      default: promotions
+    - name: ROLLOUT_TIMEOUT
+      description: How long to wait for the rollout to complete
+      type: string
+      default: 300s
+  results:
+    - name: deployed-image
+      description: The image reference the Deployment was updated to.
+  steps:
+    - name: deploy
+      image: quay.io/openshift/origin-cli:latest
+      workingDir: $(workspaces.source.path)
+      env:
+        - name: IMAGE
+          value: $(params.IMAGE)
+        - name: IMAGE_DIGEST
+          value: $(params.IMAGE_DIGEST)
+        - name: MANIFEST_DIR
+          value: $(params.MANIFEST_DIR)
+        - name: DEPLOYMENT
+          value: $(params.DEPLOYMENT)
+        - name: CONTAINER
+          value: $(params.CONTAINER)
+        - name: ROLLOUT_TIMEOUT
+          value: $(params.ROLLOUT_TIMEOUT)
+        - name: DEPLOYED_IMAGE_PATH
+          value: $(results.deployed-image.path)
+      script: |
+        #!/bin/sh
+        set -eu
+
+        if [ -n "${IMAGE_DIGEST}" ]; then
+          # Pin by digest so a rebuilt image with an unchanged tag still rolls out
+          TARGET_IMAGE="${IMAGE%@*}@${IMAGE_DIGEST}"
+        else
+          TARGET_IMAGE="${IMAGE}"
+        fi
+
+        echo "Project:    $(oc project -q)"
+        echo "Deployment: ${DEPLOYMENT} (container ${CONTAINER})"
+        echo "Image:      ${TARGET_IMAGE}"
+
+        # Fail fast with a clear message if the service account lacks access
+        for verb in create patch; do
+          for resource in deployments services; do
+            if ! oc auth can-i "${verb}" "${resource}" >/dev/null; then
+              echo "ERROR: service account $(oc whoami) cannot ${verb} ${resource}." >&2
+              exit 1
+            fi
+          done
+        done
+
+        # Render the Deployment with the new image. The fixed runAsUser/runAsGroup
+        # used for local k3d are dropped because OpenShift's restricted SCC assigns
+        # a UID from the project's range and rejects pods that pin their own.
+        RENDERED=/tmp/deployment.yaml
+        oc set image --local -o yaml \
+          -f "${MANIFEST_DIR}/deployment.yaml" \
+          "${CONTAINER}=${TARGET_IMAGE}" \
+          | oc patch --local -o yaml -f - --type=merge \
+              -p '{"spec":{"template":{"spec":{"securityContext":{"runAsUser":null,"runAsGroup":null}}}}}' \
+          > "${RENDERED}"
+
+        oc apply -f "${RENDERED}"
+        oc apply -f "${MANIFEST_DIR}/service.yaml"
+
+        if ! oc rollout status "deployment/${DEPLOYMENT}" --timeout="${ROLLOUT_TIMEOUT}"; then
+          echo "ERROR: rollout of ${DEPLOYMENT} did not complete within ${ROLLOUT_TIMEOUT}." >&2
+          oc describe "deployment/${DEPLOYMENT}" >&2 || true
+          oc get pods -l "app=${DEPLOYMENT}" -o wide >&2 || true
+          oc get events --sort-by=.lastTimestamp | tail -n 20 >&2 || true
+          exit 1
+        fi
+
+        printf '%s' "${TARGET_IMAGE}" > "${DEPLOYED_IMAGE_PATH}"
+        echo "Rollout of ${TARGET_IMAGE} completed successfully."
