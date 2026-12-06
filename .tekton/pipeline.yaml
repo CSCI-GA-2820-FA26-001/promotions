@@ -34,6 +34,9 @@ spec:
     - name: IMAGE_NAME
       description: Fully qualified container image name
       type: string
+    - name: BASE_URL
+      description: Root URL of the OpenShift application Route for post-deployment BDD tests
+      type: string
 
   tasks:
     # 1. Clone the repository into the shared workspace (#52)
@@ -129,10 +132,10 @@ spec:
         - deploy
       taskRef:
         kind: Task
-        name: placeholder
+        name: behave
       params:
-        - name: step
-          value: behave
+        - name: BASE_URL
+          value: $(params.BASE_URL)
       workspaces:
         - name: source
           workspace: pipeline-workspace
