@@ -115,10 +115,12 @@ spec:
         - build
       taskRef:
         kind: Task
-        name: placeholder
+        name: deploy-image
       params:
-        - name: step
-          value: deploy
+        - name: IMAGE
+          value: $(tasks.build.results.IMAGE_URL)
+        - name: IMAGE_DIGEST
+          value: $(tasks.build.results.IMAGE_DIGEST)
       workspaces:
         - name: source
           workspace: pipeline-workspace

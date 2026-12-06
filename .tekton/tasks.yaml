@@ -1,7 +1,8 @@
 #
 # Custom Tekton Tasks for the promotions CD pipeline.
 #
-# The lint Task is implemented in #53. The remaining pipeline steps still use
+# The lint Task is implemented in #53 (unit tests and deploy live in their own
+# files: unit-tests.yaml, deploy.yaml). The remaining pipeline steps still use
 # the placeholder Task; their stories add the corresponding Task here (or
 # reference a cluster Task) and update pipeline.yaml:
 #
