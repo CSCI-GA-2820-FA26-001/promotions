@@ -22,7 +22,7 @@ if [ -z "$(oc -n "$ns" get secret promotions-postgres --ignore-not-found -o name
 fi
 
 oc -n "$ns" apply -f k8s/postgres/service.yaml
-oc -n "$ns" apply -f k8s/openshift/postgres.yaml
+oc -n "$ns" apply -f openshift/postgres.yaml
 oc -n "$ns" rollout status statefulset/postgres --timeout=180s
 oc -n "$ns" get pvc postgres-data-postgres-0
 ```
@@ -58,7 +58,7 @@ oc -n "$ns" rollout status deployment/promotions --timeout=180s
 The edge-terminated Route forwards HTTPS traffic to the `http` port of the Promotions Service. Use its **root URL** as `BASE_URL` so Behave opens the admin UI. The promotions list endpoint also exercises the database connection.
 
 ```bash
-oc -n "$ns" apply -f k8s/openshift/route.yaml
+oc -n "$ns" apply -f openshift/route.yaml
 export BASE_URL="https://$(oc -n "$ns" get route promotions -o jsonpath='{.spec.host}')"
 echo "$BASE_URL"
 curl -fsS "$BASE_URL/health"
