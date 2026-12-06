@@ -10,7 +10,11 @@
 #   clone  -> #52    lint   -> #53    tests  -> #54
 #   build  -> #55    deploy -> #56    behave -> #57
 #
-# All steps share the pipeline-workspace (PVC defined in workspace.yaml).
+# All steps share the pipeline-workspace. Manual runs can bind the PVC from
+# workspace.yaml; webhook runs get a fresh volume per run (triggers.yaml).
+#
+# Runs are started automatically by pushes to master through the GitHub
+# webhook and the "cd-listener" EventListener in triggers.yaml (#59).
 #
 apiVersion: tekton.dev/v1
 kind: Pipeline

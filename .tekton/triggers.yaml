@@ -1,0 +1,137 @@
+#
+# OpenShift Pipelines Triggers for the promotions CD pipeline (#59).
+#
+#   GitHub push ──> Route ──> EventListener ──> Trigger ──> PipelineRun (cd-pipeline)
+#                                  │
+#                                  ├─ github interceptor: verify signature, push events only
+#                                  └─ cel interceptor:    only refs/heads/master
+#
+# Prerequisites (not committed, created by hand in the project):
+#   oc create secret generic github-webhook-secret --from-literal=secretToken=<secret>
+# The same <secret> value is entered in the GitHub webhook settings.
+#
+# See TEKTON_TRIGGERS_PLAN.md / README.md for the full setup steps.
+#
+---
+# Extracts the values the pipeline needs from the GitHub push payload.
+apiVersion: triggers.tekton.dev/v1beta1
+kind: TriggerBinding
+metadata:
+  name: cd-binding
+  labels:
+    app: promotions
+spec:
+  params:
+    - name: git-repo
+      value: $(body.repository.clone_url)
+    - name: git-ref
+      value: $(body.after)
+---
+# Creates one PipelineRun of cd-pipeline per accepted event.
+apiVersion: triggers.tekton.dev/v1beta1
+kind: TriggerTemplate
+metadata:
+  name: cd-template
+  labels:
+    app: promotions
+spec:
+  params:
+    - name: git-repo
+      description: Clone URL of the repository that was pushed
+    - name: git-ref
+      description: Commit SHA that was pushed
+  resourcetemplates:
+    - apiVersion: tekton.dev/v1
+      kind: PipelineRun
+      metadata:
+        generateName: cd-pipeline-run-
+        labels:
+          app: promotions
+          tekton.dev/pipeline: cd-pipeline
+      spec:
+        pipelineRef:
+          name: cd-pipeline
+        taskRunTemplate:
+          serviceAccountName: pipeline
+        params:
+          - name: GIT_REPO
+            value: $(tt.params.git-repo)
+          - name: GIT_REF
+            value: $(tt.params.git-ref)
+          # Push to the project's internal registry, tagged with the commit SHA.
+          # $(context.pipelineRun.namespace) is resolved by Tekton when the run starts.
+          - name: IMAGE_NAME
+            value: image-registry.openshift-image-registry.svc:5000/$(context.pipelineRun.namespace)/promotions:$(tt.params.git-ref)
+        workspaces:
+          # A fresh volume per run, so concurrent pushes never share a workspace.
+          # It is deleted together with the PipelineRun.
+          - name: pipeline-workspace
+            volumeClaimTemplate:
+              spec:
+                accessModes:
+                  - ReadWriteOnce
+                resources:
+                  requests:
+                    storage: 1Gi
+---
+# Accepts signed GitHub push events for master and hands them to the template.
+apiVersion: triggers.tekton.dev/v1beta1
+kind: Trigger
+metadata:
+  name: cd-trigger
+  labels:
+    app: promotions
+spec:
+  interceptors:
+    - name: verify-github-push
+      ref:
+        name: github
+        kind: ClusterInterceptor
+      params:
+        - name: secretRef
+          value:
+            secretName: github-webhook-secret
+            secretKey: secretToken
+        - name: eventTypes
+          value:
+            - push
+    - name: only-master
+      ref:
+        name: cel
+        kind: ClusterInterceptor
+      params:
+        - name: filter
+          value: "body.ref == 'refs/heads/master' && !body.deleted"
+  bindings:
+    - ref: cd-binding
+  template:
+    ref: cd-template
+---
+# Runs the listener pod and creates the Service "el-cd-listener" (port 8080).
+apiVersion: triggers.tekton.dev/v1beta1
+kind: EventListener
+metadata:
+  name: cd-listener
+  labels:
+    app: promotions
+spec:
+  serviceAccountName: pipeline
+  triggers:
+    - triggerRef: cd-trigger
+---
+# Public HTTPS endpoint for the GitHub webhook.
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: cd-listener
+  labels:
+    app: promotions
+spec:
+  to:
+    kind: Service
+    name: el-cd-listener
+  port:
+    targetPort: http-listener
+  tls:
+    termination: edge
+    insecureEdgeTerminationPolicy: Redirect
