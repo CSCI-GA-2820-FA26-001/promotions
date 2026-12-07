@@ -1,0 +1,40 @@
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: behave
+  labels:
+    app: promotions
+spec:
+  description: Run the complete Promotions browser test suite against the deployed application.
+  params:
+    - name: BASE_URL
+      type: string
+      description: Root URL of the deployed Promotions application.
+  workspaces:
+    - name: source
+      readOnly: true
+  steps:
+    - name: run-behave
+      image: quay.io/rofrano/pipeline-selenium:sp26
+      workingDir: $(workspaces.source.path)
+      env:
+        - name: BASE_URL
+          value: $(params.BASE_URL)
+        - name: PYTHONDONTWRITEBYTECODE
+          value: "1"
+      script: |
+        #!/bin/sh
+        set -eu
+        : "${BASE_URL:?Pass the OpenShift application Route as BASE_URL}"
+
+        # OpenShift can assign an arbitrary UID. Keep browser and Python files writable.
+        export HOME="$(mktemp -d)"
+        python -m venv "$HOME/venv"
+        . "$HOME/venv/bin/activate"
+        if ! command -v pipenv >/dev/null; then
+          python -m pip install pipenv
+        fi
+        pipenv requirements --dev --hash > "$HOME/requirements.txt"
+        python -m pip install --require-hashes -r "$HOME/requirements.txt"
+
+        exec behave features
