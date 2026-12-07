@@ -154,13 +154,18 @@ echo "$WEBHOOK_SECRET"
 oc create secret generic github-webhook-secret --from-literal=secretToken="$WEBHOOK_SECRET"
 
 oc apply -f .tekton/workspace.yaml
-oc apply -f .tekton/tasks.yaml -f .tekton/unit-tests.yaml -f .tekton/deploy.yaml
+oc apply -f .tekton/tasks.yaml -f .tekton/unit-tests.yaml -f .tekton/deploy.yaml -f .tekton/behave.yaml
 oc apply -f .tekton/pipeline.yaml
+oc apply -f openshift/route.yaml          # Promotions Route that the behave task tests
 oc apply -f .tekton/triggers.yaml
 
 oc get eventlistener cd-listener          # AVAILABLE should be True
 echo "https://$(oc get route cd-listener -o jsonpath='{.spec.host}')"
 ```
+
+PostgreSQL and the `promotions-postgres` Secret must also exist before the deploy step can roll out; see [openshift/README.md](openshift/README.md).
+
+Webhook runs pass `BASE_URL` (the Promotions Route) to the behave task from `.tekton/triggers.yaml`. It is set for the `sr8015-dev` project; in another project, replace it with the output of `echo "https://$(oc get route promotions -o jsonpath='{.spec.host}')"` before applying.
 
 Then add a webhook in the GitHub repository (**Settings → Webhooks → Add webhook**):
 
