@@ -62,6 +62,12 @@ spec:
           # $(context.pipelineRun.namespace) is resolved by Tekton when the run starts.
           - name: IMAGE_NAME
             value: image-registry.openshift-image-registry.svc:5000/$(context.pipelineRun.namespace)/promotions:$(tt.params.git-ref)
+          # Root URL of the Promotions Route (openshift/route.yaml) that the behave
+          # task tests after the deploy. Route hostnames are per project, so change
+          # this if the pipeline runs in a different project:
+          #   echo "https://$(oc get route promotions -o jsonpath='{.spec.host}')"
+          - name: BASE_URL
+            value: https://promotions-sr8015-dev.apps.rm1.0a51.p1.openshiftapps.com
         workspaces:
           # A fresh volume per run, so concurrent pushes never share a workspace.
           # It is deleted together with the PipelineRun.
